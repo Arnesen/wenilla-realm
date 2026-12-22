@@ -1,0 +1,35 @@
+# The studio realm: a second, local-only game server for wenilla's scenario tools (`studio/` and
+# `crates/wenilla-studio` in the wenilla repo). An overlay on ../compose.yaml, run by ./studioctl:
+# same published images, its own project name, volumes and passwords. Never put it on a server:
+# it publishes the game ports and SOAP, on this machine's loopback only.
+#
+# It has no web service and no Caddy. The native client and the director talk to it directly.
+
+services:
+  db-init:
+    volumes:
+      - ./studio/conf-studio.sh:/opt/realm/conf-studio.sh:ro
+    command: ["bash", "-c", "/opt/realm/db-init.sh && /opt/realm/conf-defaults.sh && bash /opt/realm/conf-studio.sh"]
+
+  realmd:
+    restart: "no"
+    ports:
+      - "127.0.0.1:3724:3724"
+
+  mangosd:
+    restart: "no"
+    # The bot module ignores mangosd's `-p` and opens `../etc/aiplayerbot.conf`,
+    # which the image does not have: without the link every bot command answers "currently disabled".
+    command: ["bash", "-c", "ln -sfn /config/aiplayerbot.conf /opt/mangos/etc/aiplayerbot.conf && exec /opt/realm/mangosd-start.sh"]
+    ports:
+      - "127.0.0.1:8085:8085"
+      - "127.0.0.1:7878:7878"
+
+  mariadb:
+    restart: "no"
+
+volumes:
+  # The extracted maps of the realm already on this machine; mangosd mounts them read-only.
+  gamedata:
+    external: true
+    name: ${STUDIO_GAMEDATA:?set STUDIO_GAMEDATA in studio/.env}

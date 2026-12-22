@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# studioctl — run the local studio realm (see studio/README.md).
+#   ./studio/studioctl up       create studio/.env on first use, then start the realm
+#   ./studio/studioctl stop     stop it, keeping its characters
+#   ./studio/studioctl status
+#   ./studio/studioctl logs [service]
+#   ./studio/studioctl destroy  delete the studio realm's own database, config and logs
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PROJECT=wenilla-studio
+ENV=studio/.env
+
+dc() {
+  docker compose -p "${PROJECT}" --env-file "${ENV}" -f compose.yaml -f studio/compose.yaml "$@"
+}
+
+make_env() {
+  [ -f "${ENV}" ] && return
+  local pw
+  pw() { openssl rand -hex 16; }
+  umask 077
+  cat > "${ENV}" <<CFG
+# Written by studioctl. The studio realm's own passwords: nothing else uses them.
+DB_ROOT_PASSWORD=$(pw)
+DB_MANGOS_PASSWORD=$(pw)
+DB_REALMWEB_PASSWORD=$(pw)
+# The director's game-master account, made by \`wenilla-studio setup\`.
+STUDIO_ACCOUNT=STUDIO
+STUDIO_PASSWORD=$(openssl rand -hex 7)
+# What the realm list tells the client to dial.
+REALM_DOMAIN=127.0.0.1
+# The volume with the extracted maps, from the realm on this machine.
+STUDIO_GAMEDATA=${STUDIO_GAMEDATA:-wenilla-realm_gamedata}
+# Unused here (no web service), but the base file insists on a value.
+CLIENT_DATA=./ci/empty-data
+MANGOS_TAG=${MANGOS_TAG:-latest}
+MANGOSD_MEM=6g
+CFG
+  echo "wrote ${ENV}"
+}
+
+db() { dc exec -T mariadb sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" "$@"' sh "$@"; }
+
+# The bot module keeps its orders for new bots, its spots and its texts in tables of its own, which
+# the realm's image does not install (its bots are off). They come from the commit the image's
+# server was built with, once.
+bot_tables() {
+  [ -n "$(db -N -e "SHOW TABLES FROM classiccharacters LIKE 'ai_playerbot_random_bots'")" ] && return
+  local sha dir=studio/.playerbots f
+  sha=$(sed -n 's/^PLAYERBOTS_COMMIT=//p' upstreams.env)
+  [ -n "${sha}" ] || { echo "upstreams.env names no PLAYERBOTS_COMMIT" >&2; exit 1; }
+  if [ "$(git -C "${dir}" rev-parse HEAD 2>/dev/null)" != "${sha}" ]; then
+    git init -q "${dir}"
+    git -C "${dir}" fetch -q --depth 1 https://github.com/cmangos/playerbots "${sha}"
+    git -C "${dir}" checkout -q FETCH_HEAD
+  fi
+  # The table looked for above comes last, so an install that was cut short starts over.
+  for f in "${dir}"/sql/world/*.sql "${dir}"/sql/world/classic/*.sql; do
+    sed -E 's/^create index /create index if not exists /I' "${f}" | db classicmangos
+  done
+  for f in "${dir}"/sql/characters/*.sql; do db classiccharacters < "${f}"; done
+  echo "installed the bot module's tables"
+}
+
+case "${1:-}" in
+  up)
+    make_env
+    # In the foreground: it installs the world on the first run, and exits when that is done.
+    dc up db-init
+    bot_tables
+    dc up -d --wait --wait-timeout 1800 realmd mangosd
+    ;;
+  stop) dc stop ;;
+  status) dc ps ;;
+  logs) shift; dc logs --tail 200 "$@" ;;
+  destroy)
+    # `gamedata` is external, so `down -v` leaves it alone.
+    dc down -v
+    ;;
+  *) sed -n '2,8p' "$0"; exit 1 ;;
+esac
