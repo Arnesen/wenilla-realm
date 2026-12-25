@@ -24,11 +24,16 @@ put aiplayerbot.conf AiPlayerbot.MinRandomBots 0
 put aiplayerbot.conf AiPlayerbot.MaxRandomBots 0
 put aiplayerbot.conf AiPlayerbot.RandomBotAccountCount 0
 put aiplayerbot.conf AiPlayerbot.DisableActivityPriorities 1
+# A bot keeps on what a scene had it wear, though it has better in its bags.
+put aiplayerbot.conf AiPlayerbot.AutoEquipUpgradeLoot 0
 
 # The recorder sees the whole room, from the first moment, without the intro film.
 put mangosd.conf Visibility.Distance.Instances 300
 put mangosd.conf SkipCinematics 2
 put mangosd.conf Instance.IgnoreRaid 1
+# The director is one character and leads casts of either side.
+put mangosd.conf AllowTwoSide.Interaction.Group 1
+put mangosd.conf AllowTwoSide.Interaction.Chat 1
 
 chmod 0660 "${DST}"/*.conf
 echo "==> conf-studio done"
